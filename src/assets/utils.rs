@@ -6,13 +6,12 @@
 
 use anyhow::{Context, Result};
 use std::fs;
-use std::path::PathBuf;
+use tempfile::TempDir;
 
 /// Extract a dockerfile and its associated files to a temporary directory
 ///
 /// This function extracts all files for a given dockerfile to a temporary directory
-/// and returns the path to the extracted directory. The caller is responsible for
-/// cleaning up the directory when done.
+/// and returns a guard that removes the directory when dropped.
 ///
 /// # Arguments
 ///
@@ -20,11 +19,11 @@ use std::path::PathBuf;
 ///
 /// # Returns
 ///
-/// The path to the temporary directory containing the extracted dockerfile files
-pub fn extract_dockerfile_to_temp(dockerfile_name: &str) -> Result<PathBuf> {
+/// A guard owning the directory containing the extracted Dockerfile files.
+pub fn extract_dockerfile_to_temp(dockerfile_name: &str) -> Result<TempDir> {
     // Create a temporary directory
-    let temp_dir = tempfile::TempDir::new().context("Failed to create temporary directory")?;
-    let temp_path = temp_dir.path().to_owned();
+    let temp_dir = TempDir::new().context("Failed to create temporary directory")?;
+    let temp_path = temp_dir.path();
 
     // Extract the main Dockerfile
     let dockerfile_content = super::embedded::get_dockerfile(dockerfile_name)?;
@@ -49,15 +48,13 @@ pub fn extract_dockerfile_to_temp(dockerfile_name: &str) -> Result<PathBuf> {
         }
     }
 
-    // Keep the directory from being deleted
-    std::mem::forget(temp_dir);
-
-    Ok(temp_path)
+    Ok(temp_dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn test_asset_extraction() {
@@ -65,11 +62,7 @@ mod tests {
         assert!(result.is_ok());
 
         let temp_dir = result.unwrap();
-        assert!(temp_dir.exists());
-        assert!(temp_dir.join("Dockerfile").exists());
-
-        // Clean up
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(temp_dir.path().join("Dockerfile").exists());
     }
 
     #[test]
@@ -78,11 +71,19 @@ mod tests {
         assert!(result.is_ok());
 
         let temp_dir = result.unwrap();
-        assert!(temp_dir.exists());
-        assert!(temp_dir.join("Dockerfile").exists());
-        assert!(temp_dir.join("squid.conf").exists());
+        let directory: &Path = temp_dir.as_ref();
+        let path = directory.to_path_buf();
+        assert!(path.join("Dockerfile").is_file());
+        assert!(path.join("squid.conf").is_file());
 
-        // Clean up
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        drop(temp_dir);
+        let cleaned_up = !path.exists();
+        if !cleaned_up {
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+        assert!(
+            cleaned_up,
+            "the extracted context should be removed when its owner is dropped"
+        );
     }
 }

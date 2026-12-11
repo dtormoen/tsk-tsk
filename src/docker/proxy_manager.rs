@@ -295,11 +295,11 @@ impl ProxyManager {
 
         // Create tar archive from the proxy dockerfile directory
         let tar_archive = self
-            .create_tar_archive_from_directory(&dockerfile_dir)
+            .create_tar_archive_from_directory(dockerfile_dir.path())
             .context("Failed to create tar archive for proxy build")?;
 
-        // Clean up the temporary directory
-        let _ = std::fs::remove_dir_all(&dockerfile_dir);
+        // The archive owns its bytes, so release the build context before contacting Docker.
+        drop(dockerfile_dir);
 
         // Build options for proxy
         let mut options_builder = bollard::query_parameters::BuildImageOptionsBuilder::default();
